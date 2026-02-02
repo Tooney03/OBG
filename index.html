@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wargame Roster Builder</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Import Map to allow React and Icons to load from the internet -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "lucide-react": "https://esm.sh/lucide-react@0.263.1"
+      }
+    }
+    </script>
+    
+    <!-- Babel to translate the React code -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        /* Default styles (Screen) */
+        .print-display {
+            display: none; /* Hide the print-only text on screen */
+        }
+        
+        /* Auto-growing textarea styling */
+        .auto-expand-textarea {
+            overflow-y: hidden; /* Hide scrollbar */
+            resize: none; /* Disable manual resize handle */
+            display: block;
+            width: 100%;
+            word-wrap: break-word; /* Ensure wrapping */
+            white-space: pre-wrap;
+        }
+
+        /* Print styles */
+        @media print {
+            @page {
+                size: A4 portrait;
+                margin: 5mm;
+            }
+            html, body {
+                height: auto !important;
+                overflow: visible !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            body {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+                background-color: white !important;
+            }
+            #root {
+                display: block !important;
+                width: 100% !important;
+                height: auto !important;
+                overflow: visible !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            
+            /* FORCE SIDE-BY-SIDE GRID LAYOUT */
+            .print-grid {
+                display: grid !important;
+                grid-template-columns: 1fr 1fr !important; /* Strictly 2 equal columns */
+                gap: 15mm !important; /* 15mm Gap between cards */
+                width: 100% !important;
+            }
+            
+            /* Unit Card styling for print */
+            .unit-card {
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+                width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                border: 2px solid #000 !important; /* Ensure borders print black */
+                margin: 0 !important;
+                display: flex !important; /* Use flex to ensure border wraps content */
+                flex-direction: column !important;
+            }
+
+            /* Fix text colors for print */
+            input, textarea, div, span, p, label {
+                color: #000 !important;
+                text-shadow: none !important;
+            }
+            input, textarea {
+                border: none;
+                background: transparent;
+                resize: none;
+            }
+            
+            /* Visibility Swaps in Print */
+            .print-display {
+                white-space: pre-wrap; 
+                display: block !important;
+                font-size: inherit;
+                width: 100%;
+            }
+            textarea, input[type="text"].screen-input {
+                display: none !important; 
+            }
+            
+            /* Hide border colors if user wants B&W, but keep structure */
+            .border-slate-900 {
+                border-color: #000 !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-neutral-100 text-neutral-900 font-sans">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Swords, Shield, Star, Crown, Plus, Trash2, Printer, RotateCcw, Users, Coins, Calculator, FilePlus, FileDown, Footprints, Settings, X, LayoutTemplate, Type, ArrowUpFromLine, ArrowDownToLine, Hash, Crosshair, ChevronsUpDown, Tag, Medal, Flag, Upload, Save, HelpCircle, Share2, Info, Image as ImageIcon } from 'lucide-react';
+
+        // COMPLETELY BLANK START
+        const INITIAL_UNITS = [];
+        const INITIAL_ARMY_INFO = { name: "", commandPoints: "" };
+
+        const DEFAULT_COLORS = {
+            move: '#f97316', // Orange
+            save: '#0ea5e9', // Light Blue
+            ld: '#1e3a8a',   // Dark Blue
+            hit: '#22c55e',  // Green
+            wound: '#ef4444' // Red
+        };
+
+        const DEFAULT_LAYOUT = {
+            cardHeight: 115, // Square-ish default
+            statRowHeight: 50, 
+            weaponRowHeight: 24, 
+            headerHeight: 32, 
+            keywordsHeight: 38, 
+            rulesFontSize: 16,
+            weaponFontSize: 16,
+            hitWoundFontSize: 24,
+            statLabelFontSize: 10, 
+            keywordsFontSize: 16, 
+            moveFontSize: 24,
+            saveFontSize: 24,
+            ldFontSize: 24,
+            qtyFontSize: 14,
+            ptsFontSize: 14,
+            totalFontSize: 24
+        };
+
+        // Auto-resizing textarea component
+        const AutoTextarea = ({ value, onChange, placeholder, style, className }) => {
+            const textareaRef = useRef(null);
+            
+            useEffect(() => {
+                if (textareaRef.current) {
+                    textareaRef.current.style.height = 'auto';
+                    textareaRef.current.style.height = textareaRef.current.scrollHeight + 'px';
+                }
+            }, [value]);
+
+            return (
+                <textarea
+                    ref={textareaRef}
+                    value={value}
+                    onChange={onChange}
+                    placeholder={placeholder}
+                    className={`auto-expand-textarea ${className}`}
+                    style={style}
+                    rows={1}
+                />
+            );
+        };
+
+        function App() {
+            const [deleteTarget, setDeleteTarget] = useState(null);
+            const [showSettings, setShowSettings] = useState(false);
+            const [showHelp, setShowHelp] = useState(false);
+            const [activeTab, setActiveTab] = useState('colors'); 
+            const fileInputRef = useRef(null);
+            const bannerInputRef = useRef(null);
+
+            // Use 'v4' keys for fresh start
+            const STORAGE_KEY_SUFFIX = '-v4';
+
+            const [units, setUnits] = useState(() => {
+                try {
+                    const savedData = localStorage.getItem('wargame-roster-data' + STORAGE_KEY_SUFFIX);
+                    return savedData ? JSON.parse(savedData) : INITIAL_UNITS;
+                } catch (e) {
+                    return INITIAL_UNITS;
+                }
+            });
+
+            const [armyInfo, setArmyInfo] = useState(() => {
+                try {
+                    const savedInfo = localStorage.getItem('wargame-roster-info' + STORAGE_KEY_SUFFIX);
+                    return savedInfo ? JSON.parse(savedInfo) : INITIAL_ARMY_INFO;
+                } catch (e) {
+                    return INITIAL_ARMY_INFO;
+                }
+            });
+
+            // New state for the site banner image
+            const [siteBanner, setSiteBanner] = useState(() => {
+                try {
+                    return localStorage.getItem('wargame-roster-banner' + STORAGE_KEY_SUFFIX) || null;
+                } catch (e) {
+                    return null;
+                }
+            });
+
+            const [colors, setColors] = useState(() => {
+                try {
+                    const savedColors = localStorage.getItem('wargame-roster-colors' + STORAGE_KEY_SUFFIX);
+                    return savedColors ? JSON.parse(savedColors) : DEFAULT_COLORS;
+                } catch (e) {
+                    return DEFAULT_COLORS;
+                }
+            });
+
+            const [layout, setLayout] = useState(() => {
+                try {
+                    const savedLayout = localStorage.getItem('wargame-roster-layout' + STORAGE_KEY_SUFFIX);
+                    const parsed = savedLayout ? JSON.parse(savedLayout) : {};
+                    return { ...DEFAULT_LAYOUT, ...parsed, keywordsFontSize: parsed.keywordsFontSize || DEFAULT_LAYOUT.keywordsFontSize };
+                } catch (e) {
+                    return DEFAULT_LAYOUT;
+                }
+            });
+
+            useEffect(() => { localStorage.setItem('wargame-roster-data' + STORAGE_KEY_SUFFIX, JSON.stringify(units)); }, [units]);
+            useEffect(() => { localStorage.setItem('wargame-roster-info' + STORAGE_KEY_SUFFIX, JSON.stringify(armyInfo)); }, [armyInfo]);
+            useEffect(() => { 
+                if (siteBanner) localStorage.setItem('wargame-roster-banner' + STORAGE_KEY_SUFFIX, siteBanner); 
+                else localStorage.removeItem('wargame-roster-banner' + STORAGE_KEY_SUFFIX);
+            }, [siteBanner]);
+            useEffect(() => { localStorage.setItem('wargame-roster-colors' + STORAGE_KEY_SUFFIX, JSON.stringify(colors)); }, [colors]);
+            useEffect(() => { localStorage.setItem('wargame-roster-layout' + STORAGE_KEY_SUFFIX, JSON.stringify(layout)); }, [layout]);
+
+            const grandTotalPoints = units.reduce((sum, unit) => sum + (parseFloat(unit.totalPoints) || 0), 0);
+            
+            const grandTotalCommandPoints = units.reduce((sum, unit) => {
+                const cmd = parseFloat(unit.command);
+                return sum + (isNaN(cmd) ? 0 : cmd);
+            }, 0);
+
+            const handleBannerUpload = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        setSiteBanner(reader.result);
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const removeBanner = () => {
+                setSiteBanner(null);
+            };
+
+            const addUnit = () => {
+                const newId = units.length > 0 ? Math.max(...units.map(u => u.id)) + 1 : 1;
+                // TOTALLY BLANK NEW UNIT
+                setUnits([...units, {
+                    id: newId, type: 'unit', name: "", movement: "", armour: "", leadership: "", modelCount: "", pointsPerModel: "", totalPoints: "", keywords: "", specialRules: "", weapons: [{ name: "", hit: "", wound: "" }], height: null 
+                }]);
+            };
+
+            const addCommander = () => {
+                const newId = units.length > 0 ? Math.max(...units.map(u => u.id)) + 1 : 1;
+                // TOTALLY BLANK NEW COMMANDER
+                setUnits([...units, {
+                    id: newId, type: 'commander', name: "", movement: "", armour: "", command: "", rank: "", modelCount: "", pointsPerModel: 0, totalPoints: "", keywords: "", specialRules: "", weapons: [{ name: "", hit: "", wound: "" }], height: null 
+                }]);
+            };
+
+            const requestDelete = (id) => setDeleteTarget(id);
+            const confirmDelete = () => { if (deleteTarget !== null) { setUnits(units.filter(u => u.id !== deleteTarget)); setDeleteTarget(null); } };
+
+            const updateUnit = (id, field, value) => {
+                setUnits(units.map(u => {
+                    if (u.id !== id) return u;
+                    const updatedUnit = { ...u, [field]: value };
+                    if (u.type === 'unit' && (field === 'modelCount' || field === 'pointsPerModel')) {
+                        const qty = parseFloat(value) || 0;
+                        // Determine if we updated qty or pts to calculate total
+                        const otherVal = field === 'modelCount' ? (parseFloat(u.pointsPerModel) || 0) : (parseFloat(u.modelCount) || 0);
+                        // Only auto-calc if both numbers are valid numbers (even 0), but usually users want blank if blank
+                        // To keep it simple, we just calc. If user deletes, it becomes 0.
+                        const newTotal = (parseFloat(updatedUnit.modelCount) || 0) * (parseFloat(updatedUnit.pointsPerModel) || 0);
+                        updatedUnit.totalPoints = newTotal === 0 ? "" : newTotal;
+                    }
+                    return updatedUnit;
+                }));
+            };
+
+            const updateUnitHeight = (id, newHeight) => {
+                setUnits(units.map(u => {
+                    if (u.id !== id) return u;
+                    return { ...u, height: parseInt(newHeight) };
+                }));
+            };
+
+            const updateWeapon = (unitId, weaponIndex, field, value) => {
+                setUnits(units.map(u => {
+                    if (u.id !== unitId) return u;
+                    const newWeapons = [...u.weapons];
+                    newWeapons[weaponIndex] = { ...newWeapons[weaponIndex], [field]: value };
+                    return { ...u, weapons: newWeapons };
+                }));
+            };
+
+            const addWeapon = (unitId) => {
+                setUnits(units.map(u => {
+                    if (u.id !== unitId) return u;
+                    return { ...u, weapons: [...u.weapons, { name: "", hit: "", wound: "" }] };
+                }));
+            };
+
+            const removeWeapon = (unitId, weaponIndex) => {
+                setUnits(units.map(u => {
+                    if (u.id !== unitId) return u;
+                    return { ...u, weapons: u.weapons.filter((_, i) => i !== weaponIndex) };
+                }));
+            };
+
+            const resetRoster = () => {
+                if (confirm("Clear roster and reset settings? This cannot be undone.")) {
+                    setUnits(INITIAL_UNITS);
+                    setArmyInfo(INITIAL_ARMY_INFO);
+                    setColors(DEFAULT_COLORS);
+                    setLayout(DEFAULT_LAYOUT);
+                    setSiteBanner(null);
+                }
+            };
+
+            const saveAsHtml = () => {
+                let html = document.documentElement.outerHTML;
+                html = html.replace(/const INITIAL_UNITS = \[[\s\S]*?\];/, `const INITIAL_UNITS = ${JSON.stringify(units)};`);
+                html = html.replace(/const INITIAL_ARMY_INFO = \{[\s\S]*?\};/, `const INITIAL_ARMY_INFO = ${JSON.stringify(armyInfo)};`);
+                html = html.replace(/const DEFAULT_COLORS = \{[\s\S]*?\};/, `const DEFAULT_COLORS = ${JSON.stringify(colors)};`);
+                html = html.replace(/const DEFAULT_LAYOUT = \{[\s\S]*?\};/, `const DEFAULT_LAYOUT = ${JSON.stringify(layout)};`);
+                
+                // Inject the banner into the initial state of the saved file
+                if (siteBanner) {
+                     // We need to inject the banner string.
+                     // The easiest way is to find where we read local storage for banner and default it to the string.
+                     // But since we are replacing the initial load logic:
+                     // We will replace the key suffix to force reload, AND we will replace the useState for banner.
+                }
+
+                const uniqueId = Date.now().toString(36);
+                html = html.replace(/wargame-roster-data-v4/g, `wargame-roster-data-${uniqueId}`);
+                html = html.replace(/wargame-roster-info-v4/g, `wargame-roster-info-${uniqueId}`);
+                html = html.replace(/wargame-roster-colors-v4/g, `wargame-roster-colors-${uniqueId}`);
+                html = html.replace(/wargame-roster-layout-v4/g, `wargame-roster-layout-${uniqueId}`);
+                html = html.replace(/wargame-roster-banner-v4/g, `wargame-roster-banner-${uniqueId}`);
+                
+                // Hardcode banner if exists so it loads for recipient without local storage
+                if (siteBanner) {
+                    html = html.replace(/return localStorage\.getItem\('wargame-roster-banner.*?\)\s*\|\|\s*null;/, `return ${JSON.stringify(siteBanner)};`);
+                }
+
+                const blob = new Blob([html], { type: 'text/html' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${armyInfo.name ? armyInfo.name.replace(/\s+/g, '_') : 'My_Army'}_App.html`;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            const saveToFile = () => {
+                const data = { units, armyInfo, colors, layout, siteBanner };
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${armyInfo.name ? armyInfo.name.replace(/\s+/g, '_') : 'My_Army'}_roster.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            const triggerLoad = () => fileInputRef.current.click();
+
+            const handleLoadFile = (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = JSON.parse(e.target.result);
+                        if (data.units) setUnits(data.units);
+                        if (data.armyInfo) setArmyInfo(data.armyInfo);
+                        if (data.colors) setColors(data.colors);
+                        if (data.layout) setLayout(data.layout);
+                        if (data.siteBanner) setSiteBanner(data.siteBanner);
+                        alert("Roster loaded successfully!");
+                    } catch (err) { alert("Error loading file."); }
+                };
+                reader.readAsText(file);
+                event.target.value = null;
+            };
+
+            const exportToWord = () => {
+                const htmlContent = `
+                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+                <head><meta charset="utf-8"><title>Roster Export</title>
+                <style>
+                    body { font-family: Arial, sans-serif; font-size: 10pt; }
+                    .unit-card { border: 2px solid #000; margin-bottom: 20px; padding: 5px; page-break-inside: avoid; }
+                    .header { background-color: #000; color: #fff; padding: 5px; font-weight: bold; font-size: 14pt; text-transform: uppercase; }
+                    .army-header { margin-bottom: 30px; border-bottom: 2px solid #000; padding-bottom: 10px; }
+                    .stats-table { width: 100%; text-align: center; margin-bottom: 10px; border-collapse: collapse; margin-top: 10px; }
+                    .stats-table td { border: 1px solid #999; padding: 5px; }
+                    .label { font-size: ${layout.statLabelFontSize}px; font-weight: bold; text-transform: uppercase; display: block; }
+                    .val { font-weight: bold; }
+                    .weapons-table { width: 100%; border-collapse: collapse; font-size: 10pt; margin-bottom: 10px; }
+                    .weapons-table th { border: 1px solid #999; background: #eee; padding: 4px; text-align: left; }
+                    .weapons-table td { border: 1px solid #999; padding: 4px; }
+                    .weapon-name { font-size: ${layout.weaponFontSize}px; font-weight: bold; }
+                    .hit-wound-val { font-size: ${layout.hitWoundFontSize}px; font-weight: bold; }
+                    .keywords-text { font-size: ${layout.keywordsFontSize}px; font-weight: bold; }
+                    .fs-move { font-size: ${layout.moveFontSize}px; } .fs-save { font-size: ${layout.saveFontSize}px; } .fs-ld { font-size: ${layout.ldFontSize}px; } .fs-qty { font-size: ${layout.qtyFontSize}px; } .fs-pts { font-size: ${layout.ptsFontSize}px; } .fs-total { font-size: ${layout.totalFontSize}px; }
+                    .text-move { color: ${colors.move}; border-color: ${colors.move}; } .text-save { color: ${colors.save}; border-color: ${colors.save}; } .text-ld { color: ${colors.ld}; border-color: ${colors.ld}; } .text-hit { color: ${colors.hit}; } .text-wound { color: ${colors.wound}; } .text-grey { color: #666; }
+                    .rules-box { border: 1px solid #ccc; padding: 5px; font-style: normal; font-family: Arial, sans-serif; font-size: ${layout.rulesFontSize}px; }
+                    .keywords { background: #000; color: #fff; padding: 3px; margin-top: 5px; font-family: sans-serif; }
+                </style></head><body>
+                <div class="army-header"><h1>${armyInfo.name}</h1><p><strong>Total Points:</strong> ${grandTotalPoints} &nbsp;|&nbsp; <strong>Command Points:</strong> ${grandTotalCommandPoints}</p></div>
+                ${units.map(u => `
+                    <div class="unit-card">
+                    <div class="header">${u.type === 'commander' ? '[COMMANDER] ' : ''}${u.name}</div>
+                    <table class="stats-table">
+                        ${u.type === 'commander' ? `
+                        <tr><td colspan="4" width="70%"><span class="label text-grey">Rank</span><span class="val fs-qty">${u.rank}</span></td><td colspan="2" width="30%"><span class="label text-grey">Total</span><span class="val fs-total">${u.totalPoints}</span></td></tr>
+                        <tr><td colspan="2" width="33%"><span class="label text-move">Move</span><span class="val text-move fs-move">${u.movement}</span></td><td colspan="2" width="33%"><span class="label text-save">Save</span><span class="val text-save fs-save">${u.armour}</span></td><td colspan="2" width="34%"><span class="label text-ld">Command</span><span class="val text-ld fs-ld">${u.command}</span></td></tr>
+                        ` : `
+                        <tr><td width="15%"><span class="label text-move">Move</span><span class="val text-move fs-move">${u.movement}</span></td><td width="15%"><span class="label text-save">Save</span><span class="val text-save fs-save">${u.armour}</span></td><td width="15%"><span class="label text-ld">Ld</span><span class="val text-ld fs-ld">${u.leadership}</span></td><td width="15%"><span class="label text-grey">Qty</span><span class="val fs-qty">${u.modelCount}</span></td><td width="15%"><span class="label text-grey">Pts</span><span class="val fs-pts">${u.pointsPerModel}</span></td><td width="25%"><span class="label text-grey">Total</span><span class="val fs-total">${u.totalPoints}</span></td></tr>
+                        `}
+                    </table>
+                    <table class="weapons-table"><thead><tr><th width="40%">Weapon</th><th width="30%" class="text-hit">Hit</th><th width="30%" class="text-wound">Wound</th></tr></thead><tbody>
+                        ${u.weapons.map(w => `<tr><td><strong class="weapon-name">${w.name}</strong></td><td align="center" class="text-hit"><strong class="hit-wound-val">${w.hit}</strong></td><td align="center" class="text-wound"><strong class="hit-wound-val">${w.wound}</strong></td></tr>`).join('')}
+                    </tbody></table>
+                    <div class="rules-box"><strong>Information:</strong><br/>${u.specialRules.replace(/\n/g, '<br/>')}</div>
+                    <div class="keywords keywords-text"><strong>KEYWORDS:</strong> ${u.keywords}</div>
+                    </div><br/>
+                `).join('')}
+                </body></html>`;
+                const blob = new Blob(['\ufeff', htmlContent], { type: 'application/msword' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${armyInfo.name ? armyInfo.name.replace(/\s+/g, '_') : 'My_Army'}_roster.doc`;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            return (
+                <div className="min-h-screen p-8 print:p-0">
+                    {/* Site Banner Area */}
+                    <div className="max-w-6xl mx-auto mb-6 no-print">
+                         {siteBanner ? (
+                            <div className="relative group w-full h-32 md:h-48 bg-gray-200 rounded-xl overflow-hidden border-2 border-slate-300">
+                                <img src={siteBanner} alt="Site Banner" className="w-full h-full object-cover" />
+                                <button onClick={removeBanner} className="absolute top-2 right-2 bg-red-600 text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-700 shadow-lg"><X size={16}/></button>
+                            </div>
+                         ) : (
+                            <div className="w-full h-24 border-2 border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:border-slate-500 hover:text-slate-600 hover:bg-slate-50 transition-colors" onClick={() => bannerInputRef.current.click()}>
+                                <ImageIcon size={24} />
+                                <span className="text-xs font-bold uppercase mt-2">Upload Site Header Image (Optional)</span>
+                                <span className="text-[10px] opacity-70">Appears here when you share the app</span>
+                            </div>
+                         )}
+                         <input type="file" ref={bannerInputRef} onChange={handleBannerUpload} className="hidden" accept="image/*" />
+                    </div>
+
+                    {/* Settings Modal */}
+                    {showSettings && (
+                        <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 no-print">
+                        <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto">
+                            <div className="flex justify-between items-center mb-6"><h3 className="text-xl font-bold">Settings</h3><button onClick={() => setShowSettings(false)}><X size={24}/></button></div>
+                            <div className="flex border-b border-slate-200 mb-6">
+                                <button onClick={() => setActiveTab('colors')} className={`flex-1 pb-3 text-sm font-semibold border-b-2 ${activeTab === 'colors' ? 'border-slate-900' : 'border-transparent'}`}>Colors</button>
+                                <button onClick={() => setActiveTab('layout')} className={`flex-1 pb-3 text-sm font-semibold border-b-2 ${activeTab === 'layout' ? 'border-slate-900' : 'border-transparent'}`}>Layout & Sizing</button>
+                            </div>
+                            {activeTab === 'colors' && (
+                                <div className="space-y-4">
+                                    <div className="flex items-center justify-between"><span className="flex items-center gap-2"><Footprints size={16}/> Movement</span><input type="color" value={colors.move} onChange={e => setColors({...colors, move: e.target.value})} className="h-8 w-16 cursor-pointer border rounded" /></div>
+                                    <div className="flex items-center justify-between"><span className="flex items-center gap-2"><Shield size={16}/> Save</span><input type="color" value={colors.save} onChange={e => setColors({...colors, save: e.target.value})} className="h-8 w-16 cursor-pointer border rounded" /></div>
+                                    <div className="flex items-center justify-between"><span className="flex items-center gap-2"><Crown size={16}/> Ld/Cmd</span><input type="color" value={colors.ld} onChange={e => setColors({...colors, ld: e.target.value})} className="h-8 w-16 cursor-pointer border rounded" /></div>
+                                    <div className="flex items-center justify-between"><span className="pl-6">Hit Value</span><input type="color" value={colors.hit} onChange={e => setColors({...colors, hit: e.target.value})} className="h-8 w-16 cursor-pointer border rounded" /></div>
+                                    <div className="flex items-center justify-between"><span className="pl-6">Wound Value</span><input type="color" value={colors.wound} onChange={e => setColors({...colors, wound: e.target.value})} className="h-8 w-16 cursor-pointer border rounded" /></div>
+                                    <button onClick={() => setColors(DEFAULT_COLORS)} className="text-xs text-red-500 underline mt-4">Reset Colors</button>
+                                </div>
+                            )}
+                            {activeTab === 'layout' && (
+                                <div className="space-y-6">
+                                    <div><label className="text-sm font-bold flex gap-2"><LayoutTemplate size={16}/> Default Card Height</label><input type="range" min="50" max="290" step="5" value={layout.cardHeight} onChange={(e) => setLayout({...layout, cardHeight: parseInt(e.target.value)})} className="w-full" /><p className="text-xs text-gray-500">Also resize individual cards using the arrows on the card itself.</p></div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div><label className="text-xs font-bold">Stat Box Height</label><input type="range" min="30" max="100" step="2" value={layout.statRowHeight} onChange={(e) => setLayout({...layout, statRowHeight: parseInt(e.target.value)})} className="w-full" /></div>
+                                        <div><label className="text-xs font-bold">Stat Label Size</label><input type="range" min="6" max="18" step="1" value={layout.statLabelFontSize} onChange={(e) => setLayout({...layout, statLabelFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                    </div>
+                                    <div className="border-t pt-4"><h4 className="text-xs font-bold uppercase mb-3">Font Sizes</h4>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div><label className="text-xs">Move</label><input type="range" min="10" max="36" value={layout.moveFontSize} onChange={(e) => setLayout({...layout, moveFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                            <div><label className="text-xs">Save</label><input type="range" min="10" max="36" value={layout.saveFontSize} onChange={(e) => setLayout({...layout, saveFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                            <div><label className="text-xs">Ld/Cmd</label><input type="range" min="10" max="36" value={layout.ldFontSize} onChange={(e) => setLayout({...layout, ldFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                            <div><label className="text-xs">Qty/Rank</label><input type="range" min="10" max="36" value={layout.qtyFontSize} onChange={(e) => setLayout({...layout, qtyFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                            <div><label className="text-xs">Pts</label><input type="range" min="10" max="36" value={layout.ptsFontSize} onChange={(e) => setLayout({...layout, ptsFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                            <div><label className="text-xs">Total</label><input type="range" min="10" max="36" value={layout.totalFontSize} onChange={(e) => setLayout({...layout, totalFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                        </div>
+                                    </div>
+                                    <div className="border-t pt-4 grid grid-cols-2 gap-4">
+                                         <div><label className="text-sm font-bold">Rules Text</label><input type="range" min="8" max="24" value={layout.rulesFontSize} onChange={(e) => setLayout({...layout, rulesFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                         <div><label className="text-sm font-bold">Keywords Text</label><input type="range" min="8" max="24" value={layout.keywordsFontSize} onChange={(e) => setLayout({...layout, keywordsFontSize: parseInt(e.target.value)})} className="w-full" /></div>
+                                    </div>
+                                    <button onClick={() => setLayout(DEFAULT_LAYOUT)} className="text-xs text-red-500 underline mt-4">Reset Layout</button>
+                                </div>
+                            )}
+                            <button onClick={() => setShowSettings(false)} className="mt-6 w-full py-2 bg-slate-900 text-white rounded">Close</button>
+                        </div></div>
+                    )}
+                    
+                     {/* Help Modal */}
+                    {showHelp && (
+                        <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 no-print">
+                        <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full">
+                            <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2"><HelpCircle /> Sharing Your Army</h3>
+                            <ol className="list-decimal list-inside space-y-3 text-sm text-slate-700 mb-6">
+                            <li>Click the <strong><Share2 size={14} className="inline"/> Share App</strong> button.</li>
+                            <li>This downloads a file (e.g. <code>MyArmy_App.html</code>) to your computer.</li>
+                            <li><strong>Send this file</strong> to your friend (Email, Discord, etc).</li>
+                            <li>Your friend downloads the file and <strong>double-clicks it</strong>.</li>
+                            <li>It opens in their browser with your army already loaded!</li>
+                            </ol>
+                            <button onClick={() => setShowHelp(false)} className="w-full px-4 py-2 bg-slate-900 text-white hover:bg-slate-800 rounded font-medium transition-colors">Got it</button>
+                        </div>
+                        </div>
+                    )}
+
+                    {/* Delete Confirmation Modal */}
+                    {deleteTarget !== null && (
+                        <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4 no-print">
+                        <div className="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full border-2 border-red-100">
+                            <h3 className="text-lg font-bold text-slate-900 mb-2">Delete Unit?</h3>
+                            <p className="text-slate-600 mb-6">Are you sure you want to remove this unit card? This cannot be undone.</p>
+                            <div className="flex justify-end gap-3">
+                                <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded font-medium transition-colors cursor-pointer">Cancel</button>
+                                <button onClick={confirmDelete} className="px-4 py-2 bg-red-600 text-white hover:bg-red-700 rounded font-medium transition-colors cursor-pointer">Delete Unit</button>
+                            </div>
+                        </div>
+                        </div>
+                    )}
+
+                    <div className="max-w-6xl mx-auto mb-8 no-print bg-white p-4 rounded-lg shadow border border-neutral-200 flex flex-col md:flex-row gap-4 items-center justify-between">
+                        <div><h1 className="text-2xl font-bold flex gap-2 items-center"><Swords className="text-red-700"/> Roster Builder</h1><p className="text-sm text-slate-500">Edit below. Print to PDF or Save to share.</p></div>
+                        <div className="flex flex-wrap gap-2 justify-center">
+                            <button onClick={() => setShowSettings(true)} className="p-2 bg-slate-100 rounded border"><Settings size={16}/></button>
+                            <button onClick={() => setShowHelp(true)} className="p-2 bg-slate-100 rounded border text-blue-600"><HelpCircle size={16}/></button>
+                            
+                            <button onClick={saveAsHtml} className="flex gap-2 px-3 py-2 bg-purple-600 text-white rounded text-sm font-medium" title="Save as Standalone App"><Share2 size={16}/> Share App</button>
+                            
+                            <button onClick={addUnit} className="flex gap-2 px-3 py-2 bg-green-600 text-white rounded text-sm font-medium"><FilePlus size={16}/> Unit</button>
+                            <button onClick={addCommander} className="flex gap-2 px-3 py-2 bg-amber-600 text-white rounded text-sm font-medium"><Crown size={16}/> Cmdr</button>
+                            <button onClick={exportToWord} className="flex gap-2 px-3 py-2 bg-blue-600 text-white rounded text-sm font-medium"><FileDown size={16}/> Word</button>
+                            <button onClick={resetRoster} className="flex gap-2 px-3 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"><RotateCcw size={16}/> Reset</button>
+                            <button onClick={() => window.print()} className="flex gap-2 px-3 py-2 bg-slate-900 text-white rounded text-sm font-medium"><Printer size={16}/> Print</button>
+                        </div>
+                        <div className="flex gap-2 justify-center w-full md:w-auto">
+                           <button onClick={triggerLoad} className="flex gap-2 px-3 py-2 bg-slate-100 rounded border text-sm font-medium"><Upload size={16}/> Load</button><input type="file" ref={fileInputRef} onChange={handleLoadFile} className="hidden" accept=".json"/>
+                           <button onClick={saveToFile} className="flex gap-2 px-3 py-2 bg-slate-100 rounded border text-sm font-medium"><Save size={16}/> Save</button>
+                        </div>
+                    </div>
+
+                    <div className="max-w-[210mm] mx-auto mb-6 print:mb-4 bg-white border-4 border-slate-900 rounded-xl p-4 flex flex-col md:flex-row gap-6 items-end justify-between print:flex-row print:border-black">
+                        <div className="flex-1 w-full"><label className="text-xs font-bold text-slate-500 uppercase block mb-1">Army Name</label><input value={armyInfo.name} onChange={(e) => setArmyInfo({...armyInfo, name: e.target.value})} className="w-full text-3xl font-black bg-transparent border-b-2 border-slate-200 focus:border-slate-900 outline-none print:border-none" placeholder="Enter Army Name"/></div>
+                        <div className="flex gap-6 items-end">
+                            <div className="text-right"><label className="text-xs font-bold text-slate-500 uppercase block mb-1">Total Points</label><div className="text-3xl font-black">{grandTotalPoints}</div></div>
+                            <div className="text-right"><label className="text-xs font-bold text-slate-500 uppercase block mb-1">Total Command</label><div className="text-3xl font-black text-slate-900 print:text-black text-right border-b-2 border-transparent pr-2">{grandTotalCommandPoints}</div></div>
+                        </div>
+                    </div>
+
+                    <div className="max-w-[210mm] mx-auto bg-white shadow-2xl print:shadow-none p-[10mm] min-h-[297mm] print:w-[210mm] print:p-[5mm] print:bg-transparent">
+                        {units.length === 0 ? (
+                            <div className="text-center py-20 text-slate-400 border-4 border-dashed border-slate-200 rounded-xl no-print">
+                                <p className="text-lg">No units added yet.</p>
+                                <p>Click <strong>+ Unit</strong> or <strong>+ Cmdr</strong> above to start.</p>
+                            </div>
+                        ) : (
+                            <div className="print-grid grid grid-cols-1 md:grid-cols-2 gap-8 print:grid-cols-2 print:gap-4">
+                                {units.map((unit) => {
+                                    const currentCardHeight = unit.height || layout.cardHeight;
+                                    return (
+                                        <div key={unit.id} className="unit-card border-4 border-slate-900 rounded-xl flex flex-col overflow-visible bg-white print:border-black" style={{ minHeight: `${currentCardHeight}mm` }}>
+                                            <div className="bg-slate-900 text-white p-2 flex justify-between items-center border-b-4 border-slate-900 print:bg-white print:text-black print:border-black print:border-b-2" style={{ height: `${layout.headerHeight}px` }}>
+                                                <input type="text" value={unit.name} onChange={(e) => updateUnit(unit.id, 'name', e.target.value)} className="bg-transparent font-black uppercase text-lg tracking-wider w-full focus:outline-none focus:bg-slate-800/50 px-1 rounded placeholder:text-slate-500 text-white print:text-black print:placeholder:text-slate-300" placeholder="UNIT NAME" />
+                                                <div className="flex items-center gap-2">
+                                                    <div className="flex items-center bg-slate-800 rounded px-1 gap-1 no-print"><ChevronsUpDown size={12} className="text-slate-400"/><input type="number" min="50" max="300" value={currentCardHeight} onChange={(e) => updateUnitHeight(unit.id, e.target.value)} className="w-10 bg-transparent text-xs text-white text-right focus:outline-none" /></div>
+                                                    <button onClick={() => requestDelete(unit.id)} className="text-slate-400 hover:text-red-400 no-print ml-1"><Trash2 size={16}/></button>
+                                                    {unit.type === 'commander' ? <Crown size={18} className="text-amber-400 ml-2 flex-shrink-0 print:text-black"/> : <Swords size={18} className="text-slate-400 ml-2 flex-shrink-0 print:text-black"/>}
+                                                </div>
+                                            </div>
+                                            
+                                            <div className="flex-1 flex flex-col p-2 gap-2 print:flex print:flex-col print:h-full print:justify-between">
+                                                {unit.type === 'commander' ? (
+                                                    <div className="flex flex-col gap-1">
+                                                        <div className="flex gap-1" style={{ height: `${layout.statRowHeight}px` }}>
+                                                            <div className="w-[70%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.ld}}><Medal size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Rank</span></div><div className="w-full flex-1 border-2 rounded bg-white print:border-black flex items-center" style={{borderColor: colors.ld}}><input type="text" value={unit.rank} onChange={(e) => updateUnit(unit.id, 'rank', e.target.value)} className="bg-transparent text-center font-bold w-full focus:outline-none text-slate-800 print:text-black" style={{fontSize: `${layout.qtyFontSize}px`, color: colors.ld}} /></div></div>
+                                                            <div className="w-[30%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 text-slate-500 print:text-black"><Calculator size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Total</span></div><div className="w-full flex-1 border-2 border-slate-900 rounded bg-white print:border-black flex items-center"><input type="number" value={unit.totalPoints} onChange={(e) => updateUnit(unit.id, 'totalPoints', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none print:text-black" style={{fontSize: `${layout.totalFontSize}px`}} /></div></div>
+                                                        </div>
+                                                        <div className="flex gap-1" style={{ height: `${layout.statRowHeight}px` }}>
+                                                            <div className="w-[33%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.move}}><Footprints size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Move</span></div><div className="w-full flex-1 border-2 rounded bg-white flex items-center" style={{borderColor: colors.move}}><input type="text" value={unit.movement} onChange={(e) => updateUnit(unit.id, 'movement', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none" style={{color: colors.move, fontSize: `${layout.moveFontSize}px`}} /></div></div>
+                                                            <div className="w-[33%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.save}}><Shield size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Save</span></div><div className="w-full flex-1 border-2 rounded bg-white flex items-center" style={{borderColor: colors.save}}><input type="text" value={unit.armour} onChange={(e) => updateUnit(unit.id, 'armour', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none" style={{color: colors.save, fontSize: `${layout.saveFontSize}px`}} /></div></div>
+                                                            <div className="w-[34%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.ld}}><Crown size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Cmd</span></div><div className="w-full flex-1 border-2 rounded bg-white flex items-center" style={{borderColor: colors.ld}}><input type="text" value={unit.command} onChange={(e) => updateUnit(unit.id, 'command', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none" style={{color: colors.ld, fontSize: `${layout.ldFontSize}px`}} /></div></div>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex gap-1" style={{ height: `${layout.statRowHeight}px` }}>
+                                                        <div className="w-[15%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.move}}><Footprints size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Move</span></div><div className="w-full flex-1 border-2 rounded bg-white flex items-center" style={{borderColor: colors.move}}><input type="text" value={unit.movement} onChange={(e) => updateUnit(unit.id, 'movement', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none" style={{color: colors.move, fontSize: `${layout.moveFontSize}px`}} /></div></div>
+                                                        <div className="w-[15%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.save}}><Shield size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Save</span></div><div className="w-full flex-1 border-2 rounded bg-white flex items-center" style={{borderColor: colors.save}}><input type="text" value={unit.armour} onChange={(e) => updateUnit(unit.id, 'armour', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none" style={{color: colors.save, fontSize: `${layout.saveFontSize}px`}} /></div></div>
+                                                        <div className="w-[15%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 print:text-black" style={{color: colors.ld}}><Crown size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Ld</span></div><div className="w-full flex-1 border-2 rounded bg-white flex items-center" style={{borderColor: colors.ld}}><input type="text" value={unit.leadership} onChange={(e) => updateUnit(unit.id, 'leadership', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none" style={{color: colors.ld, fontSize: `${layout.ldFontSize}px`}} /></div></div>
+                                                        <div className="w-[15%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 text-slate-500 print:text-black"><Users size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Qty</span></div><div className="w-full flex-1 border-2 border-slate-300 rounded bg-white print:border-black flex items-center"><input type="number" value={unit.modelCount} onChange={(e) => updateUnit(unit.id, 'modelCount', e.target.value)} className="bg-transparent text-center font-bold w-full focus:outline-none text-slate-800 print:text-black" style={{fontSize: `${layout.qtyFontSize}px`}} /></div></div>
+                                                        <div className="w-[15%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 text-slate-500 print:text-black"><Coins size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Pts</span></div><div className="w-full flex-1 border-2 border-slate-300 rounded bg-white print:border-black flex items-center"><input type="number" value={unit.pointsPerModel} onChange={(e) => updateUnit(unit.id, 'pointsPerModel', e.target.value)} className="bg-transparent text-center font-bold w-full focus:outline-none text-slate-800 print:text-black" style={{fontSize: `${layout.ptsFontSize}px`}} /></div></div>
+                                                        <div className="w-[25%] flex flex-col items-center justify-end h-full"><div className="flex items-center gap-1 mb-0.5 text-slate-500 print:text-black"><Calculator size={10}/><span className="font-bold uppercase leading-none" style={{fontSize: `${layout.statLabelFontSize}px`}}>Total</span></div><div className="w-full flex-1 border-2 border-slate-900 rounded bg-white print:border-black flex items-center"><input type="number" value={unit.totalPoints} onChange={(e) => updateUnit(unit.id, 'totalPoints', e.target.value)} className="bg-transparent text-center font-black w-full focus:outline-none print:text-black" style={{fontSize: `${layout.totalFontSize}px`}} /></div></div>
+                                                    </div>
+                                                )}
+
+                                                <div className="border-2 border-slate-900 rounded overflow-hidden flex-shrink-0 print:border-black">
+                                                    <table className="w-full text-xs table-fixed">
+                                                        <thead><tr className="bg-slate-100 text-slate-700 text-[10px] uppercase tracking-wide print:bg-slate-100 print:text-black print:border-b print:border-black"><th className="p-0.5 text-left pl-2 font-bold w-[34%]">Weapon</th><th className="p-0.5 text-center font-bold border-l border-slate-300 print:border-black w-[28%]" style={{color: colors.hit}}>Hit</th><th className="p-0.5 text-center font-bold border-l border-slate-300 print:border-black w-[28%]" style={{color: colors.wound}}>Wound</th><th className="p-0.5 w-[10%] print:hidden"></th></tr></thead>
+                                                        <tbody className="divide-y divide-slate-200 print:divide-black">
+                                                            {unit.weapons.map((w, idx) => (
+                                                                <tr key={idx} className="group" style={{ height: `${layout.weaponRowHeight}px` }}>
+                                                                    <td className="p-0.5 pl-2"><input type="text" value={w.name} onChange={(e) => updateWeapon(unit.id, idx, 'name', e.target.value)} className="w-full font-bold text-slate-900 focus:outline-none bg-transparent print:text-black font-sans" style={{ fontSize: `${layout.weaponFontSize}px` }} /></td>
+                                                                    <td className="p-0.5 text-center border-l border-slate-200 bg-white print:bg-white print:border-black"><input type="text" value={w.hit} onChange={(e) => updateWeapon(unit.id, idx, 'hit', e.target.value)} className="w-full text-center focus:outline-none bg-transparent font-semibold" style={{ color: colors.hit, fontSize: `${layout.hitWoundFontSize}px` }} /></td>
+                                                                    <td className="p-0.5 text-center border-l border-slate-200 bg-white print:bg-white print:border-black"><input type="text" value={w.wound} onChange={(e) => updateWeapon(unit.id, idx, 'wound', e.target.value)} className="w-full text-center focus:outline-none bg-transparent font-semibold" style={{ color: colors.wound, fontSize: `${layout.hitWoundFontSize}px` }} /></td>
+                                                                    <td className="text-center print:hidden"><button type="button" onClick={() => removeWeapon(unit.id, idx)} className="text-slate-300 hover:text-red-500"><Trash2 size={10} /></button></td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                    <div className="bg-slate-100 p-0.5 text-center print:hidden border-t border-slate-200"><button type="button" onClick={() => addWeapon(unit.id)} className="text-[10px] font-bold text-slate-500 hover:text-slate-900 flex items-center justify-center gap-1 w-full"><Plus size={10} /> Add Weapon</button></div>
+                                                </div>
+
+                                                <div className="flex-1 border-2 border-slate-300 rounded p-1.5 bg-white flex flex-col min-h-0 print:bg-white print:border-black print:flex-grow print:min-h-0">
+                                                    <div className="flex items-center gap-1 mb-1 border-b border-slate-200 pb-0.5 print:border-black"><Info size={10} className="text-slate-500 print:text-black"/><span className="text-[10px] font-bold uppercase text-slate-500 print:text-black">Information</span></div>
+                                                    <div className="print-display print:text-black font-sans" style={{ fontSize: `${layout.rulesFontSize}px` }}>{unit.specialRules || " "}</div>
+                                                    <AutoTextarea value={unit.specialRules} onChange={(e) => updateUnit(unit.id, 'specialRules', e.target.value)} className="w-full flex-1 bg-transparent resize-none focus:outline-none leading-tight font-sans print:hidden" style={{ fontSize: `${layout.rulesFontSize}px` }} placeholder="Enter information here..." />
+                                                </div>
+
+                                                <div className="bg-slate-900 text-white rounded p-1 text-[10px] font-mono border-t-2 border-slate-900 flex items-center print:bg-white print:text-black print:border-black print:border-2 print:mt-auto" style={{ height: `${layout.keywordsHeight}px` }}>
+                                                    <span className="font-bold text-slate-400 mr-2 uppercase flex-shrink-0 print:text-black">Keywords:</span>
+                                                    <input type="text" value={unit.keywords} onChange={(e) => updateUnit(unit.id, 'keywords', e.target.value)} className="bg-transparent w-full focus:outline-none font-bold uppercase text-white print:text-black font-sans" style={{ fontSize: `${layout.keywordsFontSize}px` }} />
+                                                </div>
+
+                                            </div>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
